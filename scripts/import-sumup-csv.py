@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Convert a SumUp item CSV export to the public storefront JSON catalog."""
+"""Convert a SumUp CSV to the storefront catalog while preserving manual products."""
 
 import argparse
 import csv
@@ -174,8 +174,8 @@ def read_catalog(csv_path):
                 "en-têtes SumUp manquants: " + ", ".join(missing_headers)
             )
 
-        products = []
-        seen_variant_ids = set()
+        groups = []
+        current_group = []
         for row_number, row in enumerate(reader, start=2):
             if row is None:
                 continue
@@ -186,79 +186,124 @@ def read_catalog(csv_path):
             if any(value is None for value in row.values()):
                 raise CatalogImportError(f"ligne {row_number}: nombre de colonnes incomplet")
 
-            name = clean_text(row["Item name"])
-            item_id = clean_text(row["Item id (Do not change)"])
-            if not name:
-                raise CatalogImportError(f"ligne {row_number}: nom d’article manquant")
-            if not item_id:
-                raise CatalogImportError(f"ligne {row_number}: identifiant d’article manquant")
+            if clean_text(row["Item name"]):
+                if current_group:
+                    groups.append(current_group)
+                current_group = [(row_number, row)]
+            elif current_group:
+                current_group.append((row_number, row))
+            else:
+                raise CatalogImportError(
+                    f"ligne {row_number}: déclinaison sans article parent"
+                )
 
-            variant_id = nullable_text(row["Variant id (Do not change)"])
-            if variant_id and variant_id in seen_variant_ids:
-                raise CatalogImportError(f"ligne {row_number}: identifiant de variante en double")
-            if variant_id:
-                seen_variant_ids.add(variant_id)
+        if current_group:
+            groups.append(current_group)
 
-            online_visible = parse_boolean(
-                row["Display item in Online Store? (Yes/No)"],
-                "Display item in Online Store? (Yes/No)",
-                row_number,
+        products = []
+        seen_variant_ids = set()
+        for group in groups:
+            _, parent_row = group[0]
+            has_children = len(group) > 1
+            parent_has_variant = bool(
+                clean_text(parent_row["Variant id (Do not change)"])
             )
-            variation_visible = parse_boolean(
-                row["Is variation visible? (Yes/No)"],
-                "Is variation visible? (Yes/No)",
-                row_number,
-            )
-            on_sale = parse_boolean(
-                row["On sale in Online Store?"],
-                "On sale in Online Store?",
-                row_number,
-            )
-            track_inventory = parse_boolean(
-                row["Track inventory? (Yes/No)"],
-                "Track inventory? (Yes/No)",
-                row_number,
-            )
+            parent_has_price = bool(clean_text(parent_row["Price"]))
+            rows_to_import = group[1:] if (
+                has_children and not parent_has_variant and not parent_has_price
+            ) else group
 
-            images = [nullable_text(row[f"Image {number}"]) for number in range(1, 7)]
-            options = [
-                {
-                    "set": nullable_text(row[f"Option set {number}"]),
-                    "value": nullable_text(row[f"Option {number}"]),
-                }
-                for number in range(1, 5)
-            ]
+            for row_number, source_row in rows_to_import:
+                row = dict(parent_row)
+                if source_row is not parent_row:
+                    for header in headers:
+                        if clean_text(source_row.get(header)):
+                            row[header] = source_row[header]
 
-            products.append(
-                {
-                    "name": name,
-                    "price": json_number(parse_decimal(row["Price"], "Price", row_number)),
-                    "category": clean_text(row["Category"]),
-                    "description": clean_text(
-                        row["Description (Online Store and Invoices only)"]
-                    ),
-                    "image": next((image for image in images if image), ""),
-                    "sku": nullable_text(row["SKU"]),
-                    "trackInventory": track_inventory,
-                    "quantity": parse_quantity(row["Quantity"], row_number),
-                    "visibleOnline": online_visible is True and variation_visible is not False,
-                    "sumupItemId": item_id,
-                    "sumupVariantId": variant_id,
-                    "images": images,
-                    "variations": nullable_text(row["Variations"]),
-                    "options": options,
-                    "variationVisible": variation_visible,
-                    "onlineStoreVisible": online_visible,
-                    "isOnSale": on_sale,
-                    "regularPrice": json_number(
-                        parse_decimal(
-                            row["Regular price (before sale)"],
-                            "Regular price (before sale)",
-                            row_number,
-                        )
-                    ),
-                }
-            )
+                name = clean_text(row["Item name"])
+                item_id = clean_text(row["Item id (Do not change)"])
+                if not name:
+                    raise CatalogImportError(f"ligne {row_number}: nom d’article manquant")
+                if not item_id:
+                    raise CatalogImportError(
+                        f"ligne {row_number}: identifiant d’article manquant"
+                    )
+
+                variant_id = nullable_text(row["Variant id (Do not change)"])
+                if variant_id and variant_id in seen_variant_ids:
+                    raise CatalogImportError(
+                        f"ligne {row_number}: identifiant de variante en double"
+                    )
+                if variant_id:
+                    seen_variant_ids.add(variant_id)
+
+                online_visible = parse_boolean(
+                    row["Display item in Online Store? (Yes/No)"],
+                    "Display item in Online Store? (Yes/No)",
+                    row_number,
+                )
+                variation_visible = parse_boolean(
+                    row["Is variation visible? (Yes/No)"],
+                    "Is variation visible? (Yes/No)",
+                    row_number,
+                )
+                on_sale = parse_boolean(
+                    row["On sale in Online Store?"],
+                    "On sale in Online Store?",
+                    row_number,
+                )
+                track_inventory = parse_boolean(
+                    row["Track inventory? (Yes/No)"],
+                    "Track inventory? (Yes/No)",
+                    row_number,
+                )
+
+                images = [
+                    nullable_text(row.get(f"Image {number}", ""))
+                    for number in range(1, 8)
+                ]
+                options = [
+                    {
+                        "set": nullable_text(row[f"Option set {number}"]),
+                        "value": nullable_text(row[f"Option {number}"]),
+                    }
+                    for number in range(1, 5)
+                ]
+
+                products.append(
+                    {
+                        "name": name,
+                        "price": json_number(
+                            parse_decimal(row["Price"], "Price", row_number)
+                        ),
+                        "category": clean_text(row["Category"]),
+                        "description": clean_text(
+                            row["Description (Online Store and Invoices only)"]
+                        ),
+                        "image": next((image for image in images if image), ""),
+                        "sku": nullable_text(row["SKU"]),
+                        "trackInventory": track_inventory,
+                        "quantity": parse_quantity(row["Quantity"], row_number),
+                        "visibleOnline": (
+                            online_visible is True and variation_visible is not False
+                        ),
+                        "sumupItemId": item_id,
+                        "sumupVariantId": variant_id,
+                        "images": images,
+                        "variations": nullable_text(row["Variations"]),
+                        "options": options,
+                        "variationVisible": variation_visible,
+                        "onlineStoreVisible": online_visible,
+                        "isOnSale": on_sale,
+                        "regularPrice": json_number(
+                            parse_decimal(
+                                row["Regular price (before sale)"],
+                                "Regular price (before sale)",
+                                row_number,
+                            )
+                        ),
+                    }
+                )
 
     if not products:
         raise CatalogImportError("le CSV ne contient aucune ligne produit")
@@ -267,7 +312,33 @@ def read_catalog(csv_path):
     return products
 
 
+def read_manual_products(output_path):
+    if not output_path.exists():
+        return []
+    try:
+        existing = json.loads(output_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as error:
+        raise CatalogImportError(
+            "impossible de lire le catalogue existant pour préserver les produits manuels"
+        ) from error
+    if not isinstance(existing, list):
+        raise CatalogImportError("le catalogue existant doit contenir un tableau")
+
+    manual_products = []
+    for index, product in enumerate(existing, start=1):
+        if not isinstance(product, dict):
+            raise CatalogImportError(
+                f"entrée catalogue existante {index} invalide; aucun remplacement effectué"
+            )
+        item_id = product.get("sumupItemId")
+        if not isinstance(item_id, str) or not item_id.strip():
+            manual_products.append(product)
+    return manual_products
+
+
 def write_catalog(products, output_path):
+    manual_products = read_manual_products(output_path)
+    catalog = products + manual_products
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = None
     try:
@@ -281,13 +352,13 @@ def write_catalog(products, output_path):
             delete=False,
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
-            json.dump(products, temporary_file, ensure_ascii=False, indent=2)
+            json.dump(catalog, temporary_file, ensure_ascii=False, indent=2)
             temporary_file.write("\n")
 
         parsed = json.loads(temporary_path.read_text(encoding="utf-8"))
         if not isinstance(parsed, list) or not parsed:
             raise CatalogImportError("le JSON généré est vide ou invalide")
-        if len(parsed) != len(products) or not any(
+        if len(parsed) != len(catalog) or not any(
             product["visibleOnline"] is True for product in parsed
         ):
             raise CatalogImportError("le JSON généré a échoué à la validation")
@@ -295,6 +366,7 @@ def write_catalog(products, output_path):
     finally:
         if temporary_path and temporary_path.exists():
             temporary_path.unlink()
+    return len(manual_products)
 
 
 def main():
@@ -310,7 +382,7 @@ def main():
 
     try:
         products = read_catalog(args.csv)
-        write_catalog(products, args.output)
+        manual_count = write_catalog(products, args.output)
     except (CatalogImportError, OSError, UnicodeError, csv.Error) as error:
         print(f"Import SumUp arrêté: {error}", file=sys.stderr)
         return 1
@@ -318,7 +390,8 @@ def main():
     visible_count = sum(product["visibleOnline"] for product in products)
     print(
         f"Catalogue validé: {len(products)} lignes, "
-        f"{visible_count} visibles en ligne."
+        f"{visible_count} visibles en ligne, "
+        f"{manual_count} produits manuels conservés."
     )
     return 0
 
