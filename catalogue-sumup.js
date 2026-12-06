@@ -2,7 +2,7 @@ const catalogueJsonUrl = new URL(
   "./fitness-grams-produits-sumup.json",
   document.currentScript.src
 );
-const previewOnly = true;
+const previewOnly = false;
 const categoryLabels = new Map([["all", "Tout le catalogue"]]);
 const normalizeText = value => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const formatPrice = value => new Intl.NumberFormat("fr-FR", {
@@ -433,9 +433,15 @@ function normalizeOptions(item) {
   }).filter(option => option.value);
 }
 
+function displayCategory(value) {
+  return typeof value === "string"
+    ? value.split("||").map(part => part.trim()).filter(Boolean).join(" / ")
+    : "";
+}
+
 function normalizeProductRow(item, index) {
   const name = item.name.trim();
-  const category = typeof item.category === "string" ? item.category.trim() : "";
+  const category = displayCategory(item.category);
   const sku = typeof item.sku === "string" && item.sku.trim() ? item.sku.trim() : "";
   const itemId = typeof item.sumupItemId === "string" && item.sumupItemId.trim()
     ? item.sumupItemId.trim()
