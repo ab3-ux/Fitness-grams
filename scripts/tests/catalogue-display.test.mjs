@@ -145,6 +145,41 @@ test("renders all visible SumUp variants grouped into products with normalized c
   assert.ok(catalog.some(item => item.category === "Performance||Proteins"));
 });
 
+test("renders each SumUp card with a reusable local composition", async () => {
+  const visibleRows = catalog.filter(item => item.visibleOnline);
+  const { document, audit } = await loadStorefront();
+  const products = audit.buildProducts(catalog);
+  const cards = document.getElementById("products").children;
+  const imageUrls = visibleRows.map(item => item.image);
+  const uniqueImages = new Set(imageUrls);
+
+  assert.equal(products.length, 42);
+  assert.equal(cards.length, 42);
+  assert.equal(visibleRows.length, 52);
+  assert.equal(uniqueImages.size, 42);
+  assert.ok(visibleRows.every(item => (
+    typeof item.image === "string"
+    && item.image.startsWith("assets/catalogue-produits/sumup-v1-")
+    && item.images[0].startsWith("https://images.sumup.com/")
+  )));
+
+  for (const product of products) {
+    assert.ok(product.compositedImage);
+    assert.ok(product.image.startsWith("https://ab3-ux.github.io/Fitness-grams/assets/catalogue-produits/"));
+    const fileUrl = new URL(product.image);
+    const relativePath = fileUrl.pathname.replace(/^\/Fitness-grams\//, "");
+    const bytes = await readFile(new URL(`../../${relativePath}`, import.meta.url));
+    assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
+    assert.equal(bytes.toString("ascii", 8, 12), "WEBP");
+  }
+
+  const styles = document.head.children.map(element => element.textContent).join("");
+  assert.match(styles, /\.picture\.picture-composited/);
+  assert.match(styles, /\.grid \{ grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/);
+  assert.match(styles, /@media \(max-width: 520px\) \{\s*\.grid \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
+  assert.match(styles, /@media \(max-width: 360px\) \{\s*\.grid \{ grid-template-columns: 1fr;/);
+});
+
 test("category and search filters continue to render the selected product groups", async () => {
   const { document } = await loadStorefront();
   const categories = document.getElementById("categories");

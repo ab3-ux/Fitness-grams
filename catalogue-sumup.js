@@ -2,6 +2,7 @@ const catalogueJsonUrl = new URL(
   "./fitness-grams-produits-sumup.json",
   document.currentScript.src
 );
+const compositedImagePrefix = new URL("./assets/catalogue-produits/", catalogueJsonUrl).href;
 const previewOnly = false;
 const categoryLabels = new Map([["all", "Tout le catalogue"]]);
 const normalizeText = value => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
@@ -17,6 +18,13 @@ catalogueStyles.textContent = `
     background: #101010 url("https://ab3-ux.github.io/Fitness-grams/fondproduit.png") center / cover no-repeat;
   }
   .picture img { filter: drop-shadow(0 12px 10px rgba(0, 0, 0, .7)); }
+  .picture.picture-composited { background: #101010; }
+  .picture.picture-composited img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    filter: none;
+  }
   .catalog-preview .tools,
   .catalog-preview .categories,
   .catalog-preview .results { display: none; }
@@ -62,10 +70,10 @@ catalogueStyles.textContent = `
   }
 `;
 document.head.append(catalogueStyles);
-const validImageUrl = value => {
+const validImageUrl = (value, base = document.baseURI) => {
   if (typeof value !== "string" || !value.trim()) return "";
   try {
-    const url = new URL(value, document.baseURI);
+    const url = new URL(value, base);
     return url.protocol === "https:" || url.protocol === "http:" ? url.href : "";
   } catch {
     return "";
@@ -182,6 +190,7 @@ function renderCatalogueProducts() {
     const picture = document.createElement("div");
     picture.className = "picture";
     if (product.image) {
+      if (product.compositedImage) picture.classList.add("picture-composited");
       const image = document.createElement("img");
       image.src = product.image;
       image.alt = product.name;
@@ -459,9 +468,11 @@ function normalizeProductRow(item, index) {
     ? item.regularPrice
     : null;
   const images = Array.isArray(item.images)
-    ? item.images.map(validImageUrl).filter(Boolean)
+    ? item.images.map(value => validImageUrl(value)).filter(Boolean)
     : [];
-  const image = validImageUrl(item.image) || images[0] || "";
+  const image = typeof item.image === "string" && item.image.startsWith("assets/catalogue-produits/")
+    ? validImageUrl(item.image, catalogueJsonUrl)
+    : validImageUrl(item.image) || images[0] || "";
   const options = normalizeOptions(item);
   const label = optionLabel(options)
     || (typeof item.variations === "string" ? item.variations.trim() : "")
@@ -476,6 +487,7 @@ function normalizeProductRow(item, index) {
     category,
     description: typeof item.description === "string" ? item.description.trim() : "",
     image,
+    compositedImage: image.startsWith(compositedImagePrefix),
     sku,
     price,
     regularPrice,
@@ -531,6 +543,7 @@ function buildProducts(source) {
         category: row.category,
         description: row.description,
         image: row.image,
+        compositedImage: row.compositedImage,
         variants: []
       };
       groups.set(row.groupKey, product);
